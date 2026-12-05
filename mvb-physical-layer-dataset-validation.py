@@ -1,15 +1,16 @@
 """
-MVB Physical-Layer Dataset — Technical Validation Script
-========================================================
-This script performs statistical validation and frequency-domain analysis
-on the MVB physical-layer dataset.
+MVB Physical-Layer Dataset — Comprehensive Validation and Analysis Script
+==========================================================================
+This script performs statistical validation, frequency-domain analysis,
+and time-frequency analysis on the MVB physical-layer dataset.
 
-Output (saved to OUTPUT_DIR):
-    - verification_per_file.csv       : Per-file voltage statistics
+Outputs:
+    - verification_per_file.csv           : Per-file voltage statistics
     - verification_category_stability.csv : Per-category repeatability statistics
-    - spectral_features.csv           : Spectral features for each fault type
-    - waveform_*.pdf                  : Time-domain waveform plots (one per category)
-    - spectra_all.pdf                 : Combined PSD plot (all categories)
+    - spectral_features.csv               : Spectral features for each fault type
+    - waveform_*.pdf                      : Time-domain waveform plots
+    - spectra_all.pdf                     : Combined absolute PSD plot
+    - time_frequency.pdf                  : STFT time-frequency representations
 """
 
 import pandas as pd
@@ -22,11 +23,21 @@ import warnings
 warnings.filterwarnings('ignore')
 
 # ============================================================
-# CONFIGURATION — modify these paths as needed
+# CONFIGURATION
 # ============================================================
 DATA_DIR = Path(r"")                          # Raw data directory
-OUTPUT_DIR = Path(r"")   # Output directory (CHANGED)
+OUTPUT_DIR = Path(r"")          # Output directory
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+# --- Global Plotting Settings (Ensure readability) ---
+plt.rcParams.update({
+    'font.size': 14,
+    'axes.labelsize': 16,
+    'axes.titlesize': 16,
+    'xtick.labelsize': 14,
+    'ytick.labelsize': 14,
+    'legend.fontsize': 12
+})
 
 # Sampling parameters
 FS = 125e6          # 125 MHz
@@ -45,7 +56,6 @@ CATEGORIES = [
     "Ground-Single", "Ground-Double",
     "Open-circuit_Single", "Open-circuit_Double"
 ]
-
 
 # ============================================================
 # HELPER CLASSES & FUNCTIONS
@@ -77,12 +87,8 @@ class RunningStats:
             return 0.0
         return np.sqrt(self.M2 / (self.n - 1))
 
-
 def find_active_region(voltages, window_size=WINDOW_SIZE, step=STEP):
-    """
-    Find the region of highest signal activity using sliding-window variance.
-    Returns (start_index, end_index).
-    """
+    """Find the region of highest signal activity using sliding-window variance."""
     if len(voltages) <= window_size:
         return 0, len(voltages)
     variances = []
@@ -94,17 +100,12 @@ def find_active_region(voltages, window_size=WINDOW_SIZE, step=STEP):
     best_start = np.argmax(variances) * step
     return best_start, best_start + window_size
 
-
 def get_category_from_path(filepath):
     """Category is the parent folder name."""
     return filepath.parent.name
 
-
 def analyze_file_time(filepath):
-    """
-    Compute per-file voltage statistics and locate active region.
-    Returns a dict with statistics and plot data, or None on error.
-    """
+    """Compute per-file voltage statistics and locate active region."""
     try:
         df = pd.read_csv(filepath, usecols=['AnalogChnB'], engine='python')
         volt = df['AnalogChnB'].values
@@ -116,7 +117,7 @@ def analyze_file_time(filepath):
         active_start, active_end = find_active_region(volt)
         plot_n = min(PLOT_POINTS, active_end - active_start)
         v_plot = volt[active_start:active_start + plot_n]
-        t_plot_sec = (np.arange(plot_n) * DT_NS) * 1e-9  # time axis in seconds
+        t_plot_sec = (np.arange(plot_n) * DT_NS) * 1e-9
 
         return {
             'filepath': str(filepath.relative_to(DATA_DIR)),
@@ -135,12 +136,8 @@ def analyze_file_time(filepath):
         print(f"  ERROR processing {filepath}: {e}")
         return None
 
-
 def get_first_file(category):
-    """
-    Return the first matching CSV file for a category.
-    Priority: *_0.csv or *_B+0.csv, then fallback to any *.csv.
-    """
+    """Return the first matching CSV file for a category."""
     cat_dir = DATA_DIR / category
     if not cat_dir.exists():
         print(f"  WARNING: Directory not found {cat_dir}")
@@ -154,9 +151,8 @@ def get_first_file(category):
         return chosen
     return None
 
-
 # ============================================================
-# PART 1: TIME-DOMAIN STATISTICAL VALIDATION (ALL 100 FILES)
+# PART 1: TIME-DOMAIN STATISTICAL VALIDATION (ALL FILES)
 # ============================================================
 print("=" * 60)
 print("PART 1: Time-Domain Statistical Validation")
@@ -194,13 +190,13 @@ for csv_file in csv_files:
         category_files[cat] = []
     category_files[cat].append(res)
 
-# ---- Save per-file summary ----
+# Save per-file summary
 df_files = pd.DataFrame(all_files_data)
 per_file_csv = OUTPUT_DIR / "verification_per_file.csv"
 df_files.to_csv(per_file_csv, index=False)
 print(f"\nSaved per-file summary: {per_file_csv}")
 
-# ---- Compute per-category repeatability statistics ----
+# Compute per-category repeatability statistics
 summary_categories = []
 for cat, res_list in category_files.items():
     n_files = len(res_list)
@@ -227,18 +223,17 @@ cat_csv = OUTPUT_DIR / "verification_category_stability.csv"
 df_cat.to_csv(cat_csv, index=False)
 print(f"Saved category stability: {cat_csv}")
 
-# ---- Plot waveform for each category (first file) ----
+# Plot waveform for each category (first file)
 print("\nGenerating waveform plots...")
 for cat, res_list in category_files.items():
     first_res = res_list[0]
     t = first_res['t_plot_sec']
     v = first_res['v_plot']
     if len(t) == 0:
-        print(f"  WARNING: {cat} has no valid plot data, skipping")
         continue
 
     fig, ax = plt.subplots(figsize=(12, 4))
-    ax.plot(t, v, linewidth=0.5, color='b')
+    ax.plot(t, v, linewidth=0.8, color='b')
     ax.set_xlabel('Time (s)')
     ax.set_ylabel('Voltage (V)')
     ax.set_title(f'MVB Raw Voltage Waveform — {cat}')
@@ -252,33 +247,31 @@ for cat, res_list in category_files.items():
         f"Min: {first_res['v_min']:.3f} V | Max: {first_res['v_max']:.3f} V\n"
         f"Active region: {first_res['active_start_us']:.1f}–{first_res['active_end_us']:.1f} µs"
     )
-    ax.text(0.02, 0.95, info, transform=ax.transAxes, fontsize=9,
+    ax.text(0.02, 0.95, info, transform=ax.transAxes, fontsize=12,
             verticalalignment='top', bbox=dict(facecolor='white', alpha=0.8))
 
     plt.tight_layout()
     pdf_path = OUTPUT_DIR / f"waveform_{cat}.pdf"
-    plt.savefig(pdf_path, format='pdf')
+    plt.savefig(pdf_path, format='pdf', bbox_inches='tight')
     plt.close()
     print(f"  Saved: {pdf_path}")
 
 print("\nTime-domain validation complete.\n")
 
-
 # ============================================================
-# PART 2: FREQUENCY-DOMAIN ANALYSIS (ONE REPRESENTATIVE PER CATEGORY)
+# PART 2: FREQUENCY-DOMAIN ANALYSIS (ABSOLUTE PSD)
 # ============================================================
 print("=" * 60)
 print("PART 2: Frequency-Domain Analysis")
 print("=" * 60)
 
 spectral_features = []
-fig, axes = plt.subplots(2, 4, figsize=(14, 6))
+fig, axes = plt.subplots(2, 4, figsize=(16, 8))
 axes = axes.flatten()
 
 for idx, cat in enumerate(CATEGORIES):
     filepath = get_first_file(cat)
     if filepath is None:
-        print(f"  Skipping {cat}: no file found")
         axes[idx].set_visible(False)
         continue
 
@@ -294,8 +287,7 @@ for idx, cat in enumerate(CATEGORIES):
 
     # Compute PSD using Welch's method
     f, Pxx = signal.welch(voltage, fs=FS, nperseg=NPERSEG, noverlap=NOVERLAP)
-    Pxx_db = 10 * np.log10(Pxx + 1e-12)
-    Pxx_norm = Pxx_db - np.max(Pxx_db)
+    Pxx_db = 10 * np.log10(Pxx + 1e-12) # ABSOLUTE POWER
 
     # Extract spectral features
     total_power = np.sum(Pxx)
@@ -317,24 +309,23 @@ for idx, cat in enumerate(CATEGORIES):
         'total_power_dB': 10 * np.log10(total_power + 1e-12),
     })
 
-    # Plot
+    # Plot Absolute PSD
     ax = axes[idx]
-    ax.plot(f / 1e6, Pxx_norm, linewidth=0.8)
+    ax.plot(f / 1e6, Pxx_db, linewidth=1.2, color='darkred')
     ax.set_xlim(0, 20)
-    ax.set_ylim(-60, 0)
-    ax.set_title(cat, fontsize=9)
-    ax.grid(True, alpha=0.3)
+    # Removed ylim to show absolute differences
+    ax.set_title(cat)
+    ax.grid(True, alpha=0.4)
     ax.set_xlabel('Frequency (MHz)')
     if idx % 4 == 0:
-        ax.set_ylabel('Norm. Power (dB)')
+        ax.set_ylabel('Power (dB re 1 V$^2$/Hz)')
 
-# Hide unused subplots
 for j in range(len(CATEGORIES), 8):
     axes[j].set_visible(False)
 
 plt.tight_layout()
 spectrum_pdf = OUTPUT_DIR / "spectra_all.pdf"
-plt.savefig(spectrum_pdf, dpi=300)
+plt.savefig(spectrum_pdf, dpi=300, bbox_inches='tight')
 plt.close()
 print(f"\nSaved combined PSD plot: {spectrum_pdf}")
 
@@ -344,7 +335,47 @@ feature_csv = OUTPUT_DIR / "spectral_features.csv"
 df_features.to_csv(feature_csv, index=False)
 print(f"Saved spectral features: {feature_csv}")
 
+# ============================================================
+# PART 3: TIME-FREQUENCY ANALYSIS (STFT)
+# ============================================================
 print("\n" + "=" * 60)
-print("ALL DONE!")
-print(f"Output directory: {OUTPUT_DIR}")
+print("PART 3: Time-Frequency Analysis")
+print("=" * 60)
+
+# Select representative categories for visualization
+stft_categories = ["Normal", "Ground-Double", "Open-circuit_Single"]
+fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+
+for idx, cat in enumerate(stft_categories):
+    filepath = get_first_file(cat)
+    if filepath is None: continue
+
+    df = pd.read_csv(filepath, usecols=['AnalogChnB'], engine='python')
+    voltage = df['AnalogChnB'].values
+    active_start, active_end = find_active_region(voltage)
+
+    # Take a representative segment for STFT
+    v_seg = voltage[active_start:active_start+5000]
+
+    # Compute STFT
+    f, t, Zxx = signal.stft(v_seg, fs=FS, nperseg=256, noverlap=128)
+
+    ax = axes[idx]
+    pc = ax.pcolormesh(t * 1e6, f / 1e6, 20*np.log10(np.abs(Zxx) + 1e-12),
+                       shading='gouraud', cmap='jet')
+    ax.set_ylim(0, 20)
+    ax.set_title(f'{cat}')
+    ax.set_xlabel('Time (μs)')
+    if idx == 0:
+        ax.set_ylabel('Frequency (MHz)')
+    fig.colorbar(pc, ax=ax, label='Power (dB)')
+
+plt.tight_layout()
+tf_pdf = OUTPUT_DIR / "time_frequency.pdf"
+plt.savefig(tf_pdf, dpi=300, bbox_inches='tight')
+plt.close()
+print(f"Saved time-frequency plot: {tf_pdf}")
+
+print("\n" + "=" * 60)
+print("ALL DONE! Check the output folder:", OUTPUT_DIR)
 print("=" * 60)
